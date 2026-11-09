@@ -198,17 +198,15 @@ full_demo_categorical <- full_dat |>
     tb_category = fct_recode(as.factor(tb_category),
                                "New case" = "1",
                                "Relapse" = "2",
-                              "'Treatment after failure" = "3",
+                              "Treatment after failure" = "3",
                               "Treatment after loss to follow-up" = "4",
-                              "Transfer in" = "5",)
+                              "Transfer in" = "5")
   ) |> 
   mutate(
+    # Yes/No flag (0 = No, 1 = Yes), not the tb_category codes
     previous_tb_treated = fct_recode(as.factor(previous_tb_treated),
-                               "New case" = "1",
-                               "Relapse" = "2",
-                              "'Treatment after failure" = "3",
-                              "Treatment after loss to follow-up" = "4",
-                              "Transfer in" = "5",)
+                               "Yes" = "1",
+                               "No" = "0")
   ) |>
   mutate(
     sex_at_birth = fct_recode(as.factor(sex_at_birth),
@@ -354,20 +352,22 @@ Setting up dummy variables related to the 3 domains/requirements for PTLD. Break
 antecendent_df <- full_dat |> 
   filter(redcap_event_name == "6m_posttx_arm_1") |> 
   mutate(
+    # 1 = Cure or Treatment Completed (raw codes 1 and 2), 0 = other outcome, 2 = missing
     cured_tb_flag = case_when(
-      tb_tx_outcomes == "1" ~ 1,
+      tb_tx_outcomes %in% c(1, 2) ~ 1,
       is.na(tb_tx_outcomes) ~ 2,
       TRUE ~ 0
     ),
+    # 0 = No, 1 = Yes, 2 = Unknown or missing (99 = Unknown, as in the Rmd cleaning)
     recur_flag = case_when(
-      RecurrenceAfterEOT == "0" ~ 0,
-      is.na(RecurrenceAfterEOT) ~ 2,
-      TRUE ~ 1
+      RecurrenceAfterEOT == 0 ~ 0,
+      RecurrenceAfterEOT == 1 ~ 1,
+      is.na(RecurrenceAfterEOT) | RecurrenceAfterEOT == 99 ~ 2
     ),
     treat_fail_flag = case_when(
-      TxFailAfterEOT == "0" ~ 0,
-      is.na(TxFailAfterEOT) ~ 2,
-      TRUE ~ 1
+      TxFailAfterEOT == 0 ~ 0,
+      TxFailAfterEOT == 1 ~ 1,
+      is.na(TxFailAfterEOT) | TxFailAfterEOT == 99 ~ 2
     )
     )
 
@@ -394,8 +394,9 @@ antecendent_summary
 current_df <- antecendent_df |> 
   filter(redcap_event_name == "6m_posttx_arm_1") |> 
   mutate(
+    # spirometry_grade is numeric in the raw data: 1 = A, 2 = B, 3 = C
     spiro_grade = case_when(
-      spirometry_grade %in% c("A","B","C") ~ 1,
+      spirometry_grade %in% c(1, 2, 3) ~ 1,
       is.na(spirometry_grade) ~ 2,
       TRUE ~ 0
     ),
@@ -411,7 +412,7 @@ current_df <- antecendent_df |>
     ),
     hypoxemia_flag = case_when( 
       hypoxemia == "1" ~ 1,
-      is.na(restrictive_pattern) ~ 2,
+      is.na(hypoxemia) ~ 2,
       TRUE ~ 0
     ),
    ## symptoms_flag = case_when(
@@ -448,19 +449,17 @@ antecendent_domain <- function(cured_tb_flag, recur_flag){
   # symptoms: Presence of at least one of the following for at least 8 weeks (adults) or 4 weeks (for child)
   # imaging: abnormalities observed after tuberculosis treatment completion that plausibly explain, at least in part -> need to have a more clear definition here
 
-current_domain <- function(spiro_grade, obstructive, restrict, hypoxemia_flag, chronic_symptoms_flag){
+current_domain <- function(obstructive, restrict, hypoxemia_flag, chronic_symptoms_flag){
   domain2 <- case_when(
     # lung function
     (
-      spiro_grade == 1 
-      | obstructive == 1 
+      obstructive == 1 
       | restrict == 1 
       | hypoxemia_flag == 1) & 
       # symptoms
       (chronic_symptoms_flag == 1) ~ 1,
     # can add imaging: other_xray_findings___3, cavitation, other_xray_findings___1 
-    is.na(spiro_grade) 
-    | is.na(obstructive) 
+    is.na(obstructive) 
     | is.na(restrict) 
     | is.na(hypoxemia_flag) 
     | is.na(chronic_symptoms_flag) ~ 0,
@@ -491,7 +490,7 @@ ptld_function <- function(domain1, domain2){
 ptld_dat <- current_df |> 
   mutate(
     domain1 = antecendent_domain(cured_tb_flag, recur_flag),
-    domain2 = current_domain(spiro_grade, obstructive, restrict, hypoxemia_flag, chronic_symptoms_flag),
+    domain2 = current_domain(obstructive, restrict, hypoxemia_flag, chronic_symptoms_flag),
     ptld_status = ptld_function(domain1, domain2)
   )  |> 
   select(ptld_status) |> 
