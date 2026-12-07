@@ -583,6 +583,154 @@ df_master %>%
 
 \newpage
 
+# Data Availability for Cluster Analysis
+
+Each cell shows whether a patient has a non-missing value for one variable at one timepoint, for the combinations in the completeness table.
+
+```{r missingness_heatmap, fig.height = 8, fig.width = 10}
+# Variable/timepoint combinations for the cluster-analysis completeness check.
+# pleural_effusion is used at End of TX only.
+clustering_combos <- tribble(
+  ~variable_name, ~timepoint,
+  "region", "Baseline",
+  "current_age", "Baseline",
+  "sex_at_birth", "Baseline",
+  "hivstatus", "Baseline",
+  "bmi", "Baseline",
+  "bsa", "Baseline",
+  "tb_category", "Baseline",
+  "type_of_previous_tb", "Baseline",
+  "resistance_pattern", "Baseline",
+  "asthma_hx", "Baseline",
+  "copd_hx", "Baseline",
+  "diabetes_hx", "Baseline",
+  "tb_tx_outcomes", "Baseline",
+  "previous_tb_treated", "Baseline",
+  "dwelling_location", "Baseline",
+  "successful_tx", "Baseline",
+  "RecurrenceAfterEOT", "Baseline",
+  "TxFailAfterEOT", "Baseline",
+  "no_active_tb", "Baseline",
+  "no_tx_fail", "Baseline",
+  "complete_spirometry", "End of TX",
+  "complete_spirometry", "6-M Post-TX",
+  "spirometry_grade", "End of TX",
+  "spirometry_grade", "6-M Post-TX",
+  "obstructive_pattern", "End of TX",
+  "obstructive_pattern", "6-M Post-TX",
+  "restrictive_pattern", "End of TX",
+  "restrictive_pattern", "6-M Post-TX",
+  "hypoxemia", "Baseline",
+  "hypoxemia", "End of TX",
+  "hypoxemia", "6-M Post-TX",
+  "AnyRespSymptoms", "End of TX",
+  "AnyRespSymptoms", "6-M Post-TX",
+  "PersistentRespSymptoms", "End of TX",
+  "PersistentRespSymptoms", "6-M Post-TX",
+  "ptld_classification", "6-M Post-TX",
+  "Smoker", "Baseline",
+  "tobacco_hx", "Baseline",
+  "current_smoker", "Baseline",
+  "CurrentTobacco", "Baseline",
+  "packsperday", "Baseline",
+  "CurrentAlcohol", "Baseline",
+  "a1c_percent", "Baseline",
+  "duration_symptoms_days", "Baseline",
+  "fev1_liters", "Month 2",
+  "fev1_liters", "End of TX",
+  "fev1_liters", "6-M Post-TX",
+  "fvc_liters", "Month 2",
+  "fvc_liters", "End of TX",
+  "fvc_liters", "6-M Post-TX",
+  "cavitation", "End of TX",
+  "nodules_masses", "End of TX",
+  "alveolar_opacity", "End of TX",
+  "pleural_effusion", "End of TX",
+  "SGRQ_TOTAL_SCORE", "End of TX",
+  "SGRQ_TOTAL_SCORE", "6-M Post-TX",
+  "min_completion_rate", "End of TX",
+  "min_completion_rate", "6-M Post-TX",
+  "S2SExertHypoxemia", "End of TX",
+  "S2SExertHypoxemia", "6-M Post-TX"
+)
+
+cohort_ids <- df_master$patient
+
+# Patients with a non-missing value for one variable at one timepoint. Visit
+# variables are checked at that visit; demographics, derived PTLD variables, and
+# symptom duration are checked in their source table.
+patients_with <- function(variable_name, timepoint) {
+  ids <- if (variable_name %in% names(df_visits_clean)) {
+    df_visits_clean |>
+      filter(redcap_event_name == timepoint, !is.na(.data[[variable_name]])) |>
+      distinct(patient) |> pull(patient)
+  } else if (variable_name == "duration_symptoms_days") {
+    df_symptom_duration |> filter(!is.na(duration_symptoms_days)) |> pull(patient)
+  } else if (variable_name %in% names(df_demog_clean)) {
+    df_demog_clean |> filter(!is.na(.data[[variable_name]])) |> pull(patient)
+  } else {
+    df_master |> filter(!is.na(.data[[variable_name]])) |> pull(patient)
+  }
+  intersect(ids, cohort_ids)
+}
+
+combo_ids <- map2(clustering_combos$variable_name, clustering_combos$timepoint, patients_with)
+complete_ids <- reduce(combo_ids, intersect, .init = cohort_ids)
+
+tibble(
+  cohort_n = length(cohort_ids),
+  combinations = nrow(clustering_combos),
+  patients_complete = length(complete_ids)
+)
+
+presence <- tibble(
+  patient = rep(cohort_ids, times = nrow(clustering_combos)),
+  combo = rep(paste0(clustering_combos$variable_name, " (", clustering_combos$timepoint, ")"),
+              each = length(cohort_ids)),
+  has = unlist(lapply(combo_ids, function(ids) cohort_ids %in% ids))
+)
+
+pat_order <- presence |>
+  group_by(patient) |>
+  summarise(n_present = sum(has), .groups = "drop") |>
+  arrange(n_present) |>
+  pull(patient)
+
+timepoint_levels <- c("Baseline", "Month 1", "Month 2", "End of TX", "6-M Post-TX", "12-M Post-TX")
+combo_order <- clustering_combos |>
+  mutate(
+    label = paste0(variable_name, " (", timepoint, ")"),
+    n_with_data = lengths(combo_ids),
+    timepoint = factor(timepoint, levels = timepoint_levels)
+  ) |>
+  arrange(timepoint, desc(n_with_data)) |>
+  pull(label)
+
+presence <- presence |>
+  mutate(
+    patient = factor(patient, levels = pat_order),
+    combo = factor(combo, levels = combo_order),
+    status = factor(if_else(has, "Present", "Missing"), levels = c("Present", "Missing"))
+  )
+
+ggplot(presence, aes(x = combo, y = patient, fill = status)) +
+  geom_tile() +
+  scale_fill_manual(values = c(Present = "steelblue", Missing = "grey92"), name = NULL) +
+  labs(
+    x = "Variable (timepoint), grouped by timepoint",
+    y = "Patients",
+    title = "Data availability by patient and variable/timepoint",
+    subtitle = "Sorted by variables present"
+  ) +
+  theme(
+    axis.text.y = element_blank(),
+    axis.ticks.y = element_blank(),
+    axis.text.x = element_text(angle = 90, hjust = 1, size = 6),
+    panel.grid = element_blank()
+  )
+```
+
+
 # Post-Treatment Outcomes
 
 These variables measure the downstream functional and quality-of-life impact of the lung disease and will be held out of the cluster analysis to serve as evaluation endpoints.
@@ -624,10 +772,60 @@ table_variables <- list(
   )
 )
 
-# Combine into one deduplicated variable list, preserving first-seen order
-all_vars <- table_variables %>%
+# Additional variables requested for the dictionary (not used in the tables above)
+additional_variables <- c(
+  "spo2", "whendied", "assist3_q1b_sc", "assist3_q1e_sc", "assist3_q1c_sc",
+  "assist3_q1d_sc", "assist3_q1h_sc", "assist3_q1f_sc", "assist3_q1i_sc",
+  "assist3_q1j_sc", "assist3_q1g_sc", "assist3_q1a_sc", "assist3_q2b_sc",
+  "assist3_q2e_sc", "assist3_q2c_sc", "assist3_q2d_sc", "assist3_q2h_sc",
+  "assist3_q2f_sc", "assist3_q2i_sc", "assist3_q2j_sc", "assist3_q2g_sc",
+  "assist3_q2a_sc", "bmi", "bsa", "evolution___4", "evolution___3",
+  "evolution___2", "evolution___1", "alveolar_opacity",
+  "other_xray_findings___88", "other_xray_findings___1", "calcification",
+  "cavitation", "cavitation_y", "defective_lung_flelds",
+  "other_xray_findings___2", "cardiac_silhouette", "alveolar_opacity_y",
+  "lesion_size", "inspiriation", "interstitial_opacity",
+  "interstitial_opacity_y", "other_xray_findings___3", "adenopathy",
+  "miliary_lesions", "nodules_masses", "nodules_masses_y", "penetration",
+  "percentage_affected_lung", "pleural_effusion", "xray_result", "rotation",
+  "other_xray_findings___4", "other_xray_findings___5", "current_age",
+  "dwelling_location", "current_occupation___5", "current_occupation___1",
+  "current_occupation___2", "current_occupation___99",
+  "current_occupation___3", "current_occupation___4",
+  "current_occupation___6", "current_occupation___7",
+  "current_occupation___88", "current_occupation___8",
+  "current_occupation___13", "current_occupation___9",
+  "current_occupation___10", "current_occupation___11",
+  "current_occupation___12", "current_occupation___14", "tb_diagnosis_date",
+  "current_smoker", "years_smoker", "past_smoker", "hr_sit_to_stand_2",
+  "hr_sit_to_stand", "a1c_percent", "number_cigarettes",
+  "complete_spirometry", "borg_dyspnea_scale_2", "borg_dyspnea_scale",
+  "min_completion_rate", "packsperday", "asthma_hx", "copd_hx", "diabetes_hx",
+  "pulmonary_fibrosis_hx", "pulmonary_hypertension_hx", "CurrentAlcohol",
+  "CurrentInhalants", "CurrentTobacco", "death", "ab_pain", "dyspnea",
+  "PersistentRespSymptoms", "AnyRespSymptoms", "fatigue", "cough",
+  "chest_pain", "haemoptysis", "sudden_death", "death_unexpected", "Smoker",
+  "date_death", "height_meters", "hivstatus", "weight_kg",
+  "RecurrenceAfterEOT", "hypoxemia", "S2SExertHypoxemia",
+  "S2SRestingHypoxemia", "tb_category", "phq9_total", "previous_tb_treated",
+  "patient", "resistance_pattern", "sex_at_birth", "SGRQ_ACTIVITY_SCORE",
+  "SGRQ_IMPACT_SCORE", "SGRQ_SYMPTOM_SCORE", "SGRQ_TOTAL_SCORE",
+  "broncho_response", "fef_liters", "fef_liters_2", "fev1_liters",
+  "fev1_liters_2", "fev1_severity", "fvc_liters", "fvc_liters_2",
+  "interpreter", "obstructive_pattern", "pef_liters_per_sec_2",
+  "pef_liters_per_sec", "restrictive_pattern", "spirometry_grade",
+  "spirometry_grade_2", "spo2_sit_to_stand_2", "spo2_sit_to_stand", "region",
+  "recent_tb_tx_outcome", "tb_tx_outcomes", "tobacco_hx",
+  "PersistentRespSymptomsSum", "AnyRespSymptomsSum", "type_of_previous_tb",
+  "yrs_quit_smoking"
+)
+
+# Combine into one deduplicated variable list: report-table variables first,
+# then the additional variables
+report_vars <- table_variables %>%
   unlist(use.names = FALSE) %>%
   unique()
+all_vars <- unique(c(report_vars, additional_variables))
 
 # Pull each variable's label, checking df_master first and falling back to
 # df_visits_clean (some derived variables, e.g. duration_symptoms_days, only
@@ -679,17 +877,32 @@ for (var in all_vars) {
         completion_matrix[var, tp] <- paste0(pct, "%")
       }
     }
+  } else if (var %in% names(df_demog_clean)) {
+    # Demographics are collected once at baseline, so the denominator is the
+    # full demographics cohort rather than the 6-month cohort in df_master.
+    n_nonmissing <- df_demog_clean %>%
+      pull({{var}}) %>%
+      is.na() %>%
+      `!`() %>%
+      sum()
+
+    n_total <- nrow(df_demog_clean)
+
+    if (n_nonmissing > 0) {
+      pct <- round(100 * n_nonmissing / n_total)
+      completion_matrix[var, "Baseline"] <- paste0(pct, "%")
+    }
   } else if (var %in% names(df_master)) {
-    # Variables only in df_master are baseline/one-time (e.g., demographics,
-    # PTLD classification). Calculate completion rate in df_master.
+    # Derived variables that exist only in df_master (e.g., PTLD classification),
+    # calculated over the 6-month cohort.
     n_nonmissing <- df_master %>%
       pull({{var}}) %>%
       is.na() %>%
       `!`() %>%
       sum()
-    
+
     n_total <- nrow(df_master)
-    
+
     if (n_nonmissing > 0) {
       pct <- round(100 * n_nonmissing / n_total)
       completion_matrix[var, "Baseline"] <- paste0(pct, "%")
