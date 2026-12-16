@@ -18,6 +18,7 @@ library(naniar)
 library(visdat)
 library(here)
 
+source(here::here("Programs", "00_load_clean_data.R"))
 # data pathway: change if running of different computer
 source_dir <- "/Users/zahrakhan/Library/CloudStorage/Box-Box/PROJECT 00113062-2: K23 Cluster Analysis"
 
@@ -501,3 +502,64 @@ ptld_dat <- current_df |>
 
 ptld_dat 
 ```
+
+```{r}
+#| fig-width: 18
+#| fig-height: 10
+# grouped bar plot of PTLD across regions
+plot_df <- df_master %>%
+  filter(!is.na(region), !is.na(ptld_classification)) %>%
+  count(region, ptld_classification, name = "n") %>%
+  group_by(region) %>%
+  mutate(
+    region_total = sum(n),
+    pct = n / region_total,
+    bar_label = sprintf("%d\n(%.0f%%)", n, pct * 100),
+    region_axis = sprintf("%s\n(N = %d)", region, region_total)
+  ) %>%
+  ungroup()
+
+ggplot(plot_df, aes(x = factor(ptld_classification), y = n, fill = factor(ptld_classification))) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(
+    aes(label = bar_label),
+    vjust = -0.3,
+    size = 3.5
+  ) +
+  scale_fill_brewer(palette = "Set1") +
+  facet_wrap(~ region_axis) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.25))) +
+  labs(
+    title = "6-Month PTLD Status by Region",
+    x = NULL,
+    y = "Count"
+  ) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+
+overall_df <- df_master %>%
+  filter(!is.na(ptld_classification)) %>%
+  count(ptld_classification, name = "n") %>%
+  mutate(
+    pct = n / sum(n),
+    bar_label = sprintf("%d\n(%.0f%%)", n, pct * 100)
+  )
+
+ggplot(overall_df, aes(x = factor(ptld_classification), y = n, fill = factor(ptld_classification))) +
+  geom_col(width = 0.5, show.legend = FALSE) +
+  geom_text(
+    aes(label = bar_label),
+    vjust = -0.3,
+    size = 3.5
+  ) +
+  scale_fill_brewer(palette = "Set1") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.25))) +
+  labs(
+    title = sprintf("Overall 6-Month PTLD Status (N = %d)", sum(overall_df$n)),
+    x = NULL,
+    y = "Count"
+  ) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+
